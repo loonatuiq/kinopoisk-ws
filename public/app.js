@@ -4,18 +4,34 @@
 // Ключ API в браузере не хранится: запросы идут на /api/search (см. src/worker.js).
 const PAGE_SIZE = 10;
 const CACHE_LIMIT = 30;
+const RECENT_LIMIT = 6;
+const MAX_FAVORITES = 1000;
+const MAX_IMPORT_BYTES = 1024 * 1024;
+const SORT_MODES = ["added", "name", "rating"];
 const FAVORITES_KEY = "kinopoisk-ws-favorites";
+const RECENT_KEY = "kinopoisk-ws-recent";
+const SORT_KEY = "kinopoisk-ws-sort";
 const IOS_HINT_KEY = "kinopoisk-ws-ios-hint-dismissed";
+const SVG_NS = "http://www.w3.org/2000/svg";
+const STAR_PATH = "M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.6 1-5.8-4.2-4.1 5.8-.8z";
 
 /* ===== Элементы ===== */
 const $ = id => document.getElementById(id);
 const searchForm = $("searchForm");
 const searchInput = $("searchInput");
 const clearBtn = $("clearBtn");
+const recentEl = $("recent");
+const recentChips = $("recentChips");
+const recentClear = $("recentClear");
 const tabsEl = $("tabs");
 const searchTab = $("searchTab");
 const favoritesTab = $("favoritesTab");
 const favoriteCount = $("favoriteCount");
+const toolbar = $("toolbar");
+const sortSelect = $("sortSelect");
+const exportBtn = $("exportBtn");
+const importBtn = $("importBtn");
+const importFile = $("importFile");
 const statusEl = $("status");
 const results = $("results");
 const moreBtn = $("moreBtn");
@@ -53,11 +69,16 @@ function pickTitle(raw) {
   return found ? found.trim() : "Без названия";
 }
 
+// Постер грузим только по https: чужие ссылки из импортированного файла не должны уходить куда попало
+function safeImageUrl(value) {
+  const url = typeof value === "string" ? value.trim() : "";
+  return /^https:\/\//i.test(url) ? url : "";
+}
+
 function pickPoster(raw) {
   const p = raw.poster;
-  if (typeof p === "string") return p;
-  // Для превью 72px берём маленькую картинку, а не оригинал
-  return p?.previewUrl || p?.url || p?.preview || "";
+  if (typeof p === "string") return safeImageUrl(p);
+  return safeImageUrl(p?.previewUrl || p?.url || p?.preview);
 }
 
 function pickRating(raw) {
@@ -72,6 +93,20 @@ function pickRating(raw) {
   }
   const n = Number(r);
   return n > 0 ? `КП: ${n.toFixed(1)}` : "";
+}
+
+// Числовая оценка для сортировки; 0 значит «нет оценки»
+function pickScore(raw) {
+  if (typeof raw.score === "number" && raw.score > 0) return raw.score;
+  const r = raw.rating;
+  if (r && typeof r === "object") {
+    const kp = Number(r.kp);
+    const imdb = Number(r.imdb);
+    return kp > 0 ? kp : imdb > 0 ? imdb : 0;
+  }
+  if (typeof r === "number") return r > 0 ? r : 0;
+  const m = typeof r === "string" ? r.match(/\d+(?:\.\d+)?/) : null;
+  return m ? Number(m[0]) : 0;
 }
 
 const TYPE_LABELS = {
@@ -93,14 +128,15 @@ function pickType(raw) {
 
 function normalize(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const id = raw.id ?? raw.kinopoiskId ?? raw.kinopoisk_id ?? raw.externalId?.kp;
-  if (!id) return null;
+  const id = String(raw.id ?? raw.kinopoiskId ?? raw.kinopoisk_id ?? raw.externalId?.kp ?? "");
+  if (!/^\d{1,12}$/.test(id)) return null;
   return {
-    id: String(id),
+    id,
     name: pickTitle(raw),
     year: raw.year ?? raw.releaseYear ?? "",
     type: pickType(raw),
     rating: pickRating(raw),
+    score: pickScore(raw),
     poster: pickPoster(raw)
   };
 }
@@ -122,8 +158,10 @@ const state = {
   controller: null
 };
 
-let favorites = [];        // новые сверху
+let favorites = [];          // новые сверху: порядок и есть «по дате добавления»
 let favIds = new Set();
+let recent = [];             // недавние запросы, новые сверху
+let sortMode = "added";
 const pageCache = new Map(); // "запрос|страница" -> { items, pages, total }
 
 function loadFavorites() {
@@ -145,8 +183,33 @@ function saveFavorites() {
   return storage.write(FAVORITES_KEY, favorites);
 }
 
+function loadRecent() {
+  const raw = storage.read(RECENT_KEY, []);
+  recent = Array.isArray(raw)
+    ? raw.filter(v => typeof v === "string" && v.trim()).slice(0, RECENT_LIMIT)
+    : [];
+}
+
+function rememberQuery(q) {
+  const lower = q.toLowerCase();
+  recent = [q, ...recent.filter(v => v.toLowerCase() !== lower)].slice(0, RECENT_LIMIT);
+  storage.write(RECENT_KEY, recent);
+}
+
+function loadSort() {
+  const v = storage.read(SORT_KEY, "added");
+  return SORT_MODES.includes(v) ? v : "added";
+}
+
+// Порядок показа избранного; сам массив favorites не меняем
+function visibleFavorites() {
+  if (sortMode === "name") return [...favorites].sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  if (sortMode === "rating") return [...favorites].sort((a, b) => b.score - a.score);
+  return favorites;
+}
+
 function updateFavoriteCount() {
-  favoriteCount.textContent = favorites.length ? ` (${favorites.length})` : "";
+  favoriteCount.textContent = favorites.length ? String(favorites.length) : "";
 }
 
 function findMovie(id) {
@@ -166,65 +229,79 @@ function setStatus(text, isError = false) {
   statusEl.classList.toggle("error", isError);
 }
 
-function createPlaceholder() {
-  return h("div", "poster no-poster", "Нет постера");
+function createStarIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("class", "icon");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", STAR_PATH);
+  svg.append(path);
+  return svg;
 }
 
 function applyFavState(btn, active) {
   btn.classList.toggle("active", active);
   btn.setAttribute("aria-pressed", String(active));
-  btn.textContent = active ? "★ В избранном" : "☆ В избранное";
+  btn.replaceChildren(createStarIcon());
+}
+
+function placeholderText() {
+  return h("div", "poster-empty", "Нет постера");
+}
+
+function createPoster(m) {
+  const box = h("div", "poster");
+  if (m.poster) {
+    const img = document.createElement("img");
+    img.src = m.poster;
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener("error", () => box.replaceChildren(placeholderText()), { once: true });
+    box.append(img);
+  } else {
+    box.append(placeholderText());
+  }
+  return box;
 }
 
 function createCard(m) {
-  const card = h("article", "card");
+  const card = h("article", "tile");
   card.dataset.id = m.id;
 
-  if (m.poster) {
-    const img = document.createElement("img");
-    img.className = "poster";
-    img.src = m.poster;
-    img.alt = "";
-    img.width = 72;
-    img.height = 108;
-    img.loading = "lazy";
-    img.decoding = "async";
-    img.addEventListener("error", () => img.replaceWith(createPlaceholder()), { once: true });
-    card.append(img);
-  } else {
-    card.append(createPlaceholder());
-  }
+  // Весь постер и название ведут на Kinopoisk.ws, звёздочка — отдельная кнопка в углу
+  const link = h("a", "tile-link");
+  link.href = wsUrl(m.id);
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.setAttribute("aria-label", `${m.name}${m.year ? `, ${m.year}` : ""}. Открыть на Kinopoisk.ws`);
+  link.append(createPoster(m));
 
-  const info = h("div", "info");
-  info.append(h("div", "title", m.name));
-  info.append(h("div", "meta", [m.year, m.type].filter(Boolean).join(" · ")));
-  if (m.rating) info.append(h("div", "rating", m.rating));
+  const info = h("div", "tile-info");
+  info.append(h("div", "tile-title", m.name));
+  const meta = [m.year, m.type].filter(Boolean).join(" · ");
+  if (meta) info.append(h("div", "tile-meta", meta));
+  if (m.rating) info.append(h("div", "tile-rating", m.rating));
+  link.append(info);
 
-  const actions = h("div", "actions");
-
-  const open = h("a", "btn btn-quiet", "Открыть .ws");
-  open.href = wsUrl(m.id);
-  open.target = "_blank";
-  open.rel = "noopener noreferrer";
-
-  const fav = h("button", "btn btn-quiet favorite");
+  const fav = h("button", "fav");
   fav.type = "button";
   fav.dataset.action = "fav";
   fav.setAttribute("aria-label", `Избранное: ${m.name}`);
   applyFavState(fav, favIds.has(m.id));
 
-  actions.append(open, fav);
-  info.append(actions);
-  card.append(info);
+  card.append(link, fav);
   return card;
 }
 
 function createSkeleton() {
-  const card = h("div", "card skeleton");
+  const card = h("div", "tile skeleton");
   card.setAttribute("aria-hidden", "true");
   card.append(h("div", "poster"));
-  const info = h("div", "info");
-  for (const width of ["70%", "40%", "25%"]) {
+  const info = h("div", "tile-info");
+  for (const width of ["80%", "50%"]) {
     const line = h("div", "line");
     line.style.width = width;
     info.append(line);
@@ -261,25 +338,44 @@ function updateMoreControls() {
   updateStatus();
 }
 
+// Недавние запросы показываем, когда поле поиска пустое
+function renderRecent() {
+  const show = state.view === "search" && !searchInput.value.trim() && recent.length > 0;
+  recentEl.hidden = !show;
+  recentChips.replaceChildren(...recent.map(q => {
+    const chip = h("button", "chip", q);
+    chip.type = "button";
+    chip.addEventListener("click", () => {
+      searchInput.value = q;
+      clearBtn.hidden = false;
+      searchMovies();
+    });
+    return chip;
+  }));
+}
+
 function render() {
   const inFavorites = state.view === "favorites";
-  const list = inFavorites ? favorites : state.items;
+  const list = inFavorites ? visibleFavorites() : state.items;
 
   results.replaceChildren();
 
   if (!inFavorites && state.loading && !list.length) {
-    for (let i = 0; i < 3; i++) results.append(createSkeleton());
+    for (let i = 0; i < 6; i++) results.append(createSkeleton());
   } else if (list.length) {
     const fragment = document.createDocumentFragment();
     for (const m of list) fragment.append(createCard(m));
     results.append(fragment);
   } else if (inFavorites) {
-    results.append(h("div", "empty", "Нажми «☆ В избранное» у фильма, и он появится здесь."));
+    results.append(h("div", "empty", "Нажми на звёздочку в углу постера, и фильм появится здесь."));
   } else if (!state.query && !state.error) {
     results.append(h("div", "empty", "Введи название фильма или сериала, например «Интерстеллар»."));
   }
 
+  toolbar.hidden = !inFavorites;
+  sortSelect.disabled = favorites.length < 2;
   results.setAttribute("aria-busy", String(state.loading));
+  renderRecent();
   updateMoreControls();
 }
 
@@ -298,6 +394,10 @@ function toggleFavorite(movie) {
     favorites = favorites.filter(m => m.id !== id);
     favIds.delete(id);
   } else {
+    if (favorites.length >= MAX_FAVORITES) {
+      setStatus(`В избранном уже ${MAX_FAVORITES} фильмов. Удали что-нибудь, чтобы добавить новое.`, true);
+      return;
+    }
     favorites.unshift({ ...movie });
     favIds.add(id);
   }
@@ -309,6 +409,7 @@ function toggleFavorite(movie) {
 // Обновляем только затронутую кнопку, а не перерисовываем список целиком
 function syncFavoriteUI(id) {
   updateFavoriteCount();
+  if (sortSelect) sortSelect.disabled = favorites.length < 2;
   const card = [...results.children].find(c => c.dataset && c.dataset.id === id);
   if (!card) return;
 
@@ -338,9 +439,88 @@ function syncAllFavoriteButtons() {
 results.addEventListener("click", e => {
   const btn = e.target.closest("[data-action='fav']");
   if (!btn) return;
-  const card = btn.closest(".card");
+  const card = btn.closest(".tile");
   const movie = card && findMovie(card.dataset.id);
   if (movie) toggleFavorite(movie);
+});
+
+sortSelect.addEventListener("change", () => {
+  sortMode = SORT_MODES.includes(sortSelect.value) ? sortSelect.value : "added";
+  storage.write(SORT_KEY, sortMode);
+  render();
+});
+
+exportBtn.addEventListener("click", () => {
+  if (!favorites.length) {
+    setStatus("В избранном пока нечего экспортировать.", true);
+    return;
+  }
+  const blob = new Blob(
+    [JSON.stringify({ app: "kinopoisk-ws", version: 2, favorites }, null, 2)],
+    { type: "application/json" }
+  );
+  const url = URL.createObjectURL(blob);
+  const a = h("a");
+  a.href = url;
+  a.download = "kinopoisk-ws-favorites.json";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus(`Экспортировано фильмов: ${favorites.length}`);
+});
+
+importBtn.addEventListener("click", () => importFile.click());
+
+importFile.addEventListener("change", async () => {
+  const file = importFile.files?.[0];
+  importFile.value = "";
+  if (!file) return;
+
+  if (file.size > MAX_IMPORT_BYTES) {
+    setStatus("Файл слишком большой для избранного.", true);
+    return;
+  }
+
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    setStatus("Не удалось прочитать файл. Нужен JSON, сохранённый через «Экспорт».", true);
+    return;
+  }
+
+  const list = Array.isArray(data) ? data : data?.favorites;
+  if (!Array.isArray(list)) {
+    setStatus("В файле не нашлось списка избранного.", true);
+    return;
+  }
+
+  const seen = new Set(favIds);
+  const incoming = [];
+  for (const item of list.slice(0, MAX_FAVORITES)) {
+    const m = normalize(item);
+    if (!m || seen.has(m.id)) continue;
+    seen.add(m.id);
+    incoming.push(m);
+  }
+  if (!incoming.length) {
+    setStatus("Новых фильмов в файле нет: все уже в избранном.");
+    return;
+  }
+
+  const prev = { favorites, favIds };
+  favorites = [...incoming, ...favorites].slice(0, MAX_FAVORITES);
+  favIds = new Set(favorites.map(m => m.id));
+  if (!saveFavorites()) {
+    ({ favorites, favIds } = prev);
+    setStatus("Не удалось сохранить: в хранилище браузера не хватает места.", true);
+    return;
+  }
+
+  updateFavoriteCount();
+  render();
+  setStatus(`Добавлено из файла: ${incoming.length}`);
 });
 
 /* ===== Запросы к API ===== */
@@ -419,6 +599,7 @@ async function searchMovies() {
     state.page = 1;
     state.pages = data.pages;
     state.total = data.total;
+    rememberQuery(q);
   } catch (e) {
     if (controller.signal.aborted || controller !== state.controller) return;
     state.error = e.message || "Не удалось выполнить поиск.";
@@ -469,12 +650,20 @@ searchForm.addEventListener("submit", e => {
 
 searchInput.addEventListener("input", () => {
   clearBtn.hidden = !searchInput.value;
+  renderRecent();
 });
 
 clearBtn.addEventListener("click", () => {
   searchInput.value = "";
   clearBtn.hidden = true;
+  renderRecent();
   searchInput.focus();
+});
+
+recentClear.addEventListener("click", () => {
+  recent = [];
+  storage.write(RECENT_KEY, recent);
+  renderRecent();
 });
 
 searchTab.addEventListener("click", () => {
@@ -561,14 +750,14 @@ convertForm.addEventListener("submit", e => {
     const link = convertUrl(urlInput.value);
 
     const text = h("div", null, link);
-    const actions = h("div", "direct-actions");
+    const actions = h("div", "result-actions");
 
-    const open = h("a", "btn", "Открыть");
+    const open = h("a", "btn btn-filled", "Открыть");
     open.href = link;
     open.target = "_blank";
     open.rel = "noopener noreferrer";
 
-    const copy = h("button", "btn btn-quiet", "Копировать");
+    const copy = h("button", "btn btn-tonal", "Копировать");
     copy.type = "button";
     copy.addEventListener("click", async () => {
       const ok = await copyText(link);
@@ -642,6 +831,9 @@ if ("serviceWorker" in navigator) {
 
 /* ===== Старт ===== */
 loadFavorites();
+loadRecent();
+sortMode = loadSort();
+sortSelect.value = sortMode;
 updateFavoriteCount();
 showView("search");
 render();

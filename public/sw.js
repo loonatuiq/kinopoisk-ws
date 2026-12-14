@@ -1,8 +1,11 @@
-// Service worker: сначала сеть (пользователь всегда получает свежую версию после деплоя),
-// офлайн — из кэша. Запросы к /api/ не кэшируются.
+// Service worker v2.
+// Статика: сначала сеть, но не дольше 1,2 с. Если сеть медленная, сразу отдаём сохранённую копию
+// и обновляем кэш в фоне, так что следующий визит уже свежий. Офлайн — из кэша.
+// Запросы к /api/ не кэшируются.
 // Меняй VERSION только когда меняется список APP_SHELL.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `kinopoisk-ws-${VERSION}`;
+const NETWORK_TIMEOUT_MS = 1200;
 
 const APP_SHELL = [
   "./",
@@ -10,7 +13,8 @@ const APP_SHELL = [
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
-  "./icons/icon.svg"
+  "./icons/icon.svg",
+  "./icons/icon-192.png"
 ];
 
 self.addEventListener("install", event => {
@@ -34,24 +38,39 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;   // чужие домены (постеры) — в обход
   if (url.pathname.startsWith("/api/")) return;      // API — всегда сеть
 
-  event.respondWith(networkFirst(request, event));
+  event.respondWith(serve(request));
 });
 
-async function networkFirst(request, event) {
+const wait = ms => new Promise(resolve => setTimeout(() => resolve(null), ms));
+
+async function serve(request) {
   const cache = await caches.open(CACHE);
-  try {
-    const response = await fetch(request);
+
+  const network = fetch(request).then(response => {
     if (response.status === 200 && response.type === "basic") {
-      event.waitUntil(cache.put(request, response.clone()));
+      cache.put(request, response.clone()).catch(() => {});
     }
     return response;
-  } catch {
-    const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-    if (request.mode === "navigate") {
-      const shell = await cache.match("./index.html");
-      if (shell) return shell;
+  });
+
+  const cached = await cache.match(request, { ignoreSearch: true });
+  if (!cached) {
+    try {
+      return await network;
+    } catch {
+      return offlineFallback(cache, request);
     }
-    return Response.error();
   }
+
+  // Копия есть: ждём сеть недолго, иначе отдаём копию
+  const fresh = await Promise.race([network.catch(() => null), wait(NETWORK_TIMEOUT_MS)]);
+  return fresh?.ok ? fresh : cached;
+}
+
+async function offlineFallback(cache, request) {
+  if (request.mode === "navigate") {
+    const shell = await cache.match("./index.html");
+    if (shell) return shell;
+  }
+  return Response.error();
 }

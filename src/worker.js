@@ -25,7 +25,9 @@ async function handleSearch(request, url, env) {
     return json({ error: "API_KEY не задан: добавь секрет в настройках Worker" }, 500);
   }
 
-  const query = (url.searchParams.get("query") || "").trim().slice(0, 100);
+  // Приводим запрос к нижнему регистру и схлопываем пробелы: «Матрица» и «матрица»
+  // попадают в один кэш Cloudflare, и повторные поиски быстрее
+  const query = (url.searchParams.get("query") || "").trim().replace(/\s+/g, " ").slice(0, 100).toLowerCase();
   if (!query) return json({ error: "Пустой запрос" }, 400);
 
   const page = Math.min(Math.max(parseInt(url.searchParams.get("page"), 10) || 1, 1), 50);
