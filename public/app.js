@@ -12,8 +12,6 @@ const FAVORITES_KEY = "kinopoisk-ws-favorites";
 const RECENT_KEY = "kinopoisk-ws-recent";
 const SORT_KEY = "kinopoisk-ws-sort";
 const IOS_HINT_KEY = "kinopoisk-ws-ios-hint-dismissed";
-const SVG_NS = "http://www.w3.org/2000/svg";
-const STAR_PATH = "M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.6 1-5.8-4.2-4.1 5.8-.8z";
 
 /* ===== Элементы ===== */
 const $ = id => document.getElementById(id);
@@ -33,6 +31,7 @@ const exportBtn = $("exportBtn");
 const importBtn = $("importBtn");
 const importFile = $("importFile");
 const statusEl = $("status");
+const counterEl = $("counter");
 const results = $("results");
 const moreBtn = $("moreBtn");
 const convertForm = $("convertForm");
@@ -224,27 +223,31 @@ function h(tag, className, text) {
   return node;
 }
 
-function setStatus(text, isError = false) {
+// quiet: текст остаётся для скринридеров, но не дублирует счётчик в заголовке секции
+function setStatus(text, isError = false, quiet = false) {
   if (statusEl.textContent !== text) statusEl.textContent = text;
   statusEl.classList.toggle("error", isError);
+  statusEl.classList.toggle("quiet", quiet);
 }
 
-function createStarIcon() {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  svg.setAttribute("class", "icon");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", STAR_PATH);
-  svg.append(path);
-  return svg;
+function createStarIcon(active) {
+  const icon = h("span", "icon", active ? "★" : "☆");
+  icon.setAttribute("aria-hidden", "true");
+  return icon;
+}
+
+function createEmpty(mark, text) {
+  const box = h("div", "empty");
+  const symbol = h("span", "empty-mark", mark);
+  symbol.setAttribute("aria-hidden", "true");
+  box.append(symbol, h("span", null, text));
+  return box;
 }
 
 function applyFavState(btn, active) {
   btn.classList.toggle("active", active);
   btn.setAttribute("aria-pressed", String(active));
-  btn.replaceChildren(createStarIcon());
+  btn.replaceChildren(createStarIcon(active));
 }
 
 function placeholderText() {
@@ -280,7 +283,11 @@ function createCard(m) {
   link.append(createPoster(m));
 
   const info = h("div", "tile-info");
-  info.append(h("div", "tile-title", m.name));
+  const head = h("div", "tile-head");
+  const arrow = h("span", "tile-arrow", "↗");
+  arrow.setAttribute("aria-hidden", "true");
+  head.append(h("div", "tile-title", m.name), arrow);
+  info.append(head);
   const meta = [m.year, m.type].filter(Boolean).join(" · ");
   if (meta) info.append(h("div", "tile-meta", meta));
   if (m.rating) info.append(h("div", "tile-rating", m.rating));
@@ -311,9 +318,24 @@ function createSkeleton() {
 }
 
 /* ===== Отрисовка ===== */
-function updateStatus() {
+function updateCounter() {
   if (state.view === "favorites") {
-    setStatus(favorites.length ? `В избранном: ${favorites.length}` : "В избранном пока ничего нет.");
+    counterEl.textContent = favorites.length ? String(favorites.length) : "";
+    return;
+  }
+  counterEl.textContent = state.items.length
+    ? `${state.items.length} / ${Math.max(state.total, state.items.length)}`
+    : "";
+}
+
+function updateStatus() {
+  updateCounter();
+  if (state.view === "favorites") {
+    setStatus(
+      favorites.length ? `В избранном: ${favorites.length}` : "В избранном пока ничего нет.",
+      false,
+      favorites.length > 0
+    );
     return;
   }
   if (state.loading) {
@@ -328,9 +350,13 @@ function updateStatus() {
     setStatus("");
     return;
   }
-  setStatus(state.items.length
-    ? `Показано ${state.items.length} из ${Math.max(state.total, state.items.length)}`
-    : "Ничего не найдено. Проверь написание или попробуй другое название.");
+  setStatus(
+    state.items.length
+      ? `Показано ${state.items.length} из ${Math.max(state.total, state.items.length)}`
+      : "Ничего не найдено. Проверь написание или попробуй другое название.",
+    false,
+    state.items.length > 0
+  );
 }
 
 function updateMoreControls() {
@@ -367,9 +393,9 @@ function render() {
     for (const m of list) fragment.append(createCard(m));
     results.append(fragment);
   } else if (inFavorites) {
-    results.append(h("div", "empty", "Нажми на звёздочку в углу постера, и фильм появится здесь."));
+    results.append(createEmpty("☆", "Нажми на звёздочку в углу постера, и фильм появится здесь."));
   } else if (!state.query && !state.error) {
-    results.append(h("div", "empty", "Введи название фильма или сериала, например «Интерстеллар»."));
+    results.append(createEmpty("⌗", "Введи название фильма или сериала, например «Интерстеллар»."));
   }
 
   toolbar.hidden = !inFavorites;
@@ -752,12 +778,12 @@ convertForm.addEventListener("submit", e => {
     const text = h("div", null, link);
     const actions = h("div", "result-actions");
 
-    const open = h("a", "btn btn-filled", "Открыть");
+    const open = h("a", "btn btn-primary", "Открыть");
     open.href = link;
     open.target = "_blank";
     open.rel = "noopener noreferrer";
 
-    const copy = h("button", "btn btn-tonal", "Копировать");
+    const copy = h("button", "btn btn-secondary", "Копировать");
     copy.type = "button";
     copy.addEventListener("click", async () => {
       const ok = await copyText(link);

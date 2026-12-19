@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#fef7ff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#111214">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Кино .WS">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
@@ -16,77 +16,110 @@
 <title>Kinopoisk WS</title>
 </head>
 <body>
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="wordmark" href="./" aria-label="Kino, на главную">Kino<span class="dot">.</span></a>
+    <button id="installBtn" class="pill" type="button" hidden>
+      <span class="pill-dot" aria-hidden="true"></span>Установить приложение
+    </button>
+  </div>
+</header>
+
 <main class="container">
-  <header class="top">
-    <h1>Поиск фильмов и сериалов</h1>
-    <p class="subtitle">Найди название — и откроем его на Kinopoisk.ws.</p>
-    <button id="installBtn" class="btn btn-tonal install" type="button" hidden>Установить приложение</button>
+  <section class="hero">
+    <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span>KINOPOISK WS</p>
+    <h1>Поиск фильмов и сериалов<span class="dot">.</span></h1>
+    <p class="lead">Найди название — и откроем его на Kinopoisk.ws.</p>
     <div id="iosHint" class="notice" hidden>
       <span>Чтобы установить приложение, нажми «Поделиться» и выбери «На экран “Домой”».</span>
       <button id="iosHintClose" class="btn btn-text" type="button">Понятно</button>
     </div>
-  </header>
+  </section>
 
-  <form id="searchForm" class="search" role="search" novalidate>
-    <label class="sr-only" for="searchInput">Название фильма или сериала</label>
-    <div class="search-bar">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M21 21l-5.3-5.3"/></svg>
-      <input id="searchInput" type="search" placeholder="Например: Интерстеллар" autocomplete="off" autocapitalize="off" enterkeyhint="search" maxlength="100">
-      <button id="clearBtn" class="icon-btn" type="button" aria-label="Очистить поле" hidden>
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <button id="searchBtn" class="btn btn-filled" type="submit">Найти</button>
-  </form>
-
-  <div id="recent" class="recent" hidden>
-    <div id="recentChips" class="chips"></div>
-    <button id="recentClear" class="btn btn-text" type="button">Очистить</button>
-  </div>
-
-  <div id="tabs" class="segmented" role="tablist" aria-label="Разделы">
-    <button id="searchTab" class="segment" type="button" role="tab" aria-selected="true" aria-controls="results">Поиск</button>
-    <button id="favoritesTab" class="segment" type="button" role="tab" aria-selected="false" aria-controls="results">Избранное<span id="favoriteCount" class="count"></span></button>
-  </div>
-
-  <div id="toolbar" class="toolbar" hidden>
-    <label class="sort">
-      <span>Сортировка</span>
-      <select id="sortSelect">
-        <option value="added">Сначала новые</option>
-        <option value="name">По названию</option>
-        <option value="rating">По рейтингу</option>
-      </select>
-    </label>
-    <div class="toolbar-data">
-      <button id="exportBtn" class="btn btn-text" type="button">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
-        Экспорт
-      </button>
-      <button id="importBtn" class="btn btn-text" type="button">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 20h14"/></svg>
-        Импорт
-      </button>
-    </div>
-  </div>
-  <input id="importFile" class="sr-only" type="file" accept="application/json,.json" tabindex="-1" aria-hidden="true">
-
-  <div id="status" class="status" role="status" aria-live="polite"></div>
-  <div id="results" class="grid" role="tabpanel" aria-labelledby="searchTab" aria-busy="false"></div>
-  <button id="moreBtn" class="btn btn-tonal more" type="button" hidden>Показать ещё</button>
-
-  <section class="convert" aria-labelledby="convertTitle">
-    <h2 id="convertTitle">Преобразовать ссылку</h2>
-    <form id="convertForm" class="convert-row" novalidate>
-      <label class="sr-only" for="urlInput">Ссылка на фильм с kinopoisk.ru</label>
-      <div class="search-bar">
-        <input id="urlInput" type="text" inputmode="url" placeholder="https://www.kinopoisk.ru/film/5230825/" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <section class="section" aria-labelledby="searchTitle">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">01 / SEARCH</p>
+        <h2 id="searchTitle">Поиск</h2>
       </div>
-      <button id="convertBtn" class="btn btn-filled" type="submit">Преобразовать</button>
+    </div>
+
+    <form id="searchForm" class="search" role="search" novalidate>
+      <label class="sr-only" for="searchInput">Название фильма или сериала</label>
+      <div class="field">
+        <input id="searchInput" type="search" placeholder="Например: Интерстеллар" autocomplete="off" autocapitalize="off" enterkeyhint="search" maxlength="100">
+        <button id="clearBtn" class="icon-btn" type="button" aria-label="Очистить поле" hidden><span aria-hidden="true">×</span></button>
+      </div>
+      <button id="searchBtn" class="btn btn-primary" type="submit">Найти</button>
     </form>
-    <div id="directResult" class="result" role="status" aria-live="polite" hidden></div>
+
+    <div id="recent" class="recent" hidden>
+      <div id="recentChips" class="chips"></div>
+      <button id="recentClear" class="btn btn-text btn-small" type="button">Очистить</button>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="resultsTitle">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">02 / LIBRARY</p>
+        <h2 id="resultsTitle">Фильмы</h2>
+      </div>
+      <span id="counter" class="counter" aria-hidden="true"></span>
+    </div>
+
+    <div id="tabs" class="tabs" role="tablist" aria-label="Разделы">
+      <button id="searchTab" class="tab" type="button" role="tab" aria-selected="true" aria-controls="results">Поиск</button>
+      <button id="favoritesTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="results">Избранное<span id="favoriteCount" class="count"></span></button>
+    </div>
+
+    <div id="toolbar" class="toolbar" hidden>
+      <label class="sort">
+        <span>Сортировка</span>
+        <select id="sortSelect">
+          <option value="added">Сначала новые</option>
+          <option value="name">По названию</option>
+          <option value="rating">По рейтингу</option>
+        </select>
+      </label>
+      <div class="toolbar-data">
+        <button id="exportBtn" class="btn btn-text" type="button"><span aria-hidden="true">↓</span>Экспорт</button>
+        <button id="importBtn" class="btn btn-text" type="button"><span aria-hidden="true">↑</span>Импорт</button>
+      </div>
+    </div>
+    <input id="importFile" class="sr-only" type="file" accept="application/json,.json" tabindex="-1" aria-hidden="true">
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div id="results" class="grid" role="tabpanel" aria-labelledby="searchTab" aria-busy="false"></div>
+    <button id="moreBtn" class="btn btn-secondary more" type="button" hidden>Показать ещё</button>
+  </section>
+
+  <section class="section" aria-labelledby="convertTitle">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">03 / LINKS</p>
+        <h2 id="convertTitle">Преобразовать ссылку</h2>
+      </div>
+    </div>
+    <div class="panel">
+      <form id="convertForm" class="convert-row" novalidate>
+        <label class="sr-only" for="urlInput">Ссылка на фильм с kinopoisk.ru</label>
+        <div class="field">
+          <input id="urlInput" type="text" inputmode="url" placeholder="https://www.kinopoisk.ru/film/5230825/" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <button id="convertBtn" class="btn btn-primary" type="submit">Преобразовать</button>
+      </form>
+      <div id="directResult" class="result" role="status" aria-live="polite" hidden></div>
+    </div>
   </section>
 </main>
+
+<footer class="footer">
+  <div class="container footer-inner">
+    <span>Kinopoisk WS</span>
+    <span>Данные: poiskkino.dev</span>
+  </div>
+</footer>
 
 <script src="./app.js" defer></script>
 </body>
